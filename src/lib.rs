@@ -4,8 +4,13 @@
 //! (aco-gtk4 renders the libadwaita colours from aco-theme) without any code
 //! of its own. This crate holds what the apps have in common: starting the app
 //! with files from the command line or the file manager, keyboard shortcuts,
-//! file dialogs, small helpers and the GStreamer player used by music and video.
+//! file dialogs, small helpers, the appearance (system theme or own style,
+//! transparency), the GStreamer player used by music and video and PDF
+//! rendering for the PDF reader and the LaTeX preview.
 
+pub mod appearance;
+#[cfg(feature = "pdf")]
+pub mod pdf;
 #[cfg(feature = "player")]
 pub mod player;
 

@@ -2,7 +2,7 @@
 name = "aco-common"
 version = "0.1.0"
 edition = "2021"
-description = "Shared parts of the ACO apps: app start, file dialogs, helpers and a GStreamer player"
+description = "Shared parts of the ACO apps: app start, appearance, file dialogs, helpers, a GStreamer player and PDF rendering"
 license = "MIT"
 publish = false
 
@@ -14,3 +14,5 @@ gst = { version = "0.25.4", package = "gstreamer", optional = true }
 [features]
 # The player is only needed by the music and video apps.
 player = ["dep:gst"]
+# PDF rendering through poppler-glib (PDF reader, LaTeX preview).
+pdf = []
