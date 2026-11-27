@@ -1,0 +1,16 @@
+[package]
+name = "aco-common"
+version = "0.1.0"
+edition = "2021"
+description = "Shared parts of the ACO apps: app start, file dialogs, helpers and a GStreamer player"
+license = "MIT"
+publish = false
+
+[dependencies]
+adw = { version = "0.9.2", package = "libadwaita", features = ["v1_6"] }
+gtk = { version = "0.11.5", package = "gtk4", features = ["v4_14"] }
+gst = { version = "0.25.4", package = "gstreamer", optional = true }
+
+[features]
+# The player is only needed by the music and video apps.
+player = ["dep:gst"]
