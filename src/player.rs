@@ -1,15 +1,20 @@
-//! A small media player on top of GStreamer's playbin, shared by music and video.
+//! A media player on top of GStreamer's playbin, shared by music and video.
 //!
 //! playbin plays every format the installed GStreamer plugins know (with
-//! gst-libav: practically all). Video goes to `gtk4paintablesink`, whose
+//! gst-libav: practically all), local files as well as `dvd://` discs and
+//! disc images and http(s) streams. Video goes to `gtk4paintablesink`, whose
 //! paintable a gtk::Picture shows; music uses no video output, so cover
-//! images inside audio files never open a window.
+//! images inside audio files never open a window. Speed changes keep the pitch
+//! (scaletempo), interlaced material (DVDs) is deinterlaced.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gst::prelude::*;
 use gtk::{gdk, glib};
+
+/// Speeds offered by the apps; 1.0 is normal.
+pub const RATES: [f64; 9] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
 
 /// What the player reports to its owner.
 #[derive(Debug, Clone)]
@@ -22,14 +27,68 @@ pub enum Event {
     Duration(f64),
     /// Audio or subtitle tracks became known or changed.
     Streams,
+    /// Chapters became known (see `chapters()`).
+    Chapters,
+    /// Title or artist of a stream changed (internet radio), as "title".
+    Title(String),
     Error(String),
+}
+
+/// A chapter: title (may be empty) and start in seconds.
+#[derive(Debug, Clone)]
+pub struct Chapter {
+    pub title: String,
+    pub start: f64,
+}
+
+/// DVD menu commands (sent as navigation events to the disc source).
+#[derive(Debug, Clone, Copy)]
+pub enum DiscCommand {
+    Up,
+    Down,
+    Left,
+    Right,
+    Activate,
+    Menu,
 }
 
 pub struct Player {
     playbin: gst::Element,
     paintable: Option<gdk::Paintable>,
     _watch: gst::bus::BusWatchGuard,
-    playing: RefCell<bool>,
+    playing: Cell<bool>,
+    rate: Cell<f64>,
+    chapters: Rc<RefCell<Vec<Chapter>>>,
+}
+
+fn seconds(time: gst::ClockTime) -> f64 {
+    time.nseconds() as f64 / 1e9
+}
+
+fn clock(seconds: f64) -> gst::ClockTime {
+    gst::ClockTime::from_nseconds((seconds.max(0.0) * 1e9) as u64)
+}
+
+/// Chapters of a table of contents (nested editions are flattened).
+fn read_toc(toc: &gst::TocRef) -> Vec<Chapter> {
+    fn walk(entries: &[gst::TocEntry], out: &mut Vec<Chapter>) {
+        for entry in entries {
+            if entry.entry_type() == gst::TocEntryType::Chapter {
+                if let Some((start, _)) = entry.start_stop_times() {
+                    let title = entry
+                        .tags()
+                        .and_then(|t| t.get::<gst::tags::Title>().map(|v| v.get().to_owned()))
+                        .unwrap_or_default();
+                    out.push(Chapter { title, start: start as f64 / 1e9 });
+                }
+            }
+            walk(&entry.sub_entries(), out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(&toc.entries(), &mut out);
+    out.sort_by(|a, b| a.start.total_cmp(&b.start));
+    out
 }
 
 impl Player {
@@ -38,11 +97,11 @@ impl Player {
         gst::init().map_err(|e| format!("GStreamer: {e}"))?;
         let playbin = gst::ElementFactory::make("playbin")
             .build()
-            .map_err(|_| "GStreamer-Element playbin fehlt (gst-plugins-base)".to_owned())?;
+            .map_err(|_| "GStreamer element playbin is missing (gst-plugins-base)".to_owned())?;
         let paintable = if video {
             let sink = gst::ElementFactory::make("gtk4paintablesink")
                 .build()
-                .map_err(|_| "gtk4paintablesink fehlt (gst-plugin-gtk4)".to_owned())?;
+                .map_err(|_| "gtk4paintablesink is missing (gst-plugin-gtk4)".to_owned())?;
             let paintable = sink.property::<gdk::Paintable>("paintable");
             playbin.set_property("video-sink", &sink);
             Some(paintable)
@@ -53,12 +112,18 @@ impl Player {
             playbin.set_property("video-sink", &sink);
             None
         };
+        // Keep the pitch when the speed changes (no effect at normal speed).
+        if let Ok(scaletempo) = gst::ElementFactory::make("scaletempo").build() {
+            playbin.set_property("audio-filter", &scaletempo);
+        }
 
+        let chapters: Rc<RefCell<Vec<Chapter>>> = Rc::default();
         let source = playbin.clone();
+        let toc = chapters.clone();
         let on_event = Rc::new(on_event);
         let watch = playbin
             .bus()
-            .ok_or("kein GStreamer-Bus")?
+            .ok_or("no GStreamer bus")?
             .add_watch_local(move |_, message| {
                 use gst::MessageView;
                 match message.view() {
@@ -66,11 +131,25 @@ impl Player {
                     MessageView::Error(err) => on_event(Event::Error(err.error().to_string())),
                     MessageView::DurationChanged(_) => {
                         if let Some(d) = source.query_duration::<gst::ClockTime>() {
-                            on_event(Event::Duration(d.nseconds() as f64 / 1e9));
+                            on_event(Event::Duration(seconds(d)));
                         }
                     }
                     MessageView::StreamsSelected(_) | MessageView::StreamCollection(_) => {
                         on_event(Event::Streams)
+                    }
+                    MessageView::Toc(message) => {
+                        let (table, _) = message.toc();
+                        let found = read_toc(&table);
+                        if !found.is_empty() {
+                            *toc.borrow_mut() = found;
+                            on_event(Event::Chapters);
+                        }
+                    }
+                    MessageView::Tag(tag) => {
+                        let tags = tag.tags();
+                        if let Some(title) = tags.get::<gst::tags::Title>() {
+                            on_event(Event::Title(title.get().to_owned()));
+                        }
                     }
                     MessageView::StateChanged(change)
                         if change.src() == Some(source.upcast_ref()) =>
@@ -84,7 +163,7 @@ impl Player {
                             && change.old() == gst::State::Ready
                         {
                             if let Some(d) = source.query_duration::<gst::ClockTime>() {
-                                on_event(Event::Duration(d.nseconds() as f64 / 1e9));
+                                on_event(Event::Duration(seconds(d)));
                             }
                             on_event(Event::Streams);
                         }
@@ -95,12 +174,16 @@ impl Player {
             })
             .map_err(|e| e.to_string())?;
 
-        Ok(Rc::new(Self {
+        let player = Rc::new(Self {
             playbin,
             paintable,
             _watch: watch,
-            playing: RefCell::new(false),
-        }))
+            playing: Cell::new(false),
+            rate: Cell::new(1.0),
+            chapters,
+        });
+        player.set_flag("deinterlace", true);
+        Ok(player)
     }
 
     pub fn paintable(&self) -> Option<&gdk::Paintable> {
@@ -109,27 +192,45 @@ impl Player {
 
     /// Load a file (and optionally subtitles from a separate file) and play it.
     pub fn open(&self, path: &std::path::Path, subtitles: Option<&std::path::Path>) {
-        let _ = self.playbin.set_state(gst::State::Null);
         let Ok(uri) = glib::filename_to_uri(path, None) else { return };
-        self.playbin.set_property("uri", uri.as_str());
+        self.open_uri(&uri, subtitles);
+    }
+
+    /// Load any URI playbin understands (file://, dvd://, http(s)://) and play it.
+    pub fn open_uri(&self, uri: &str, subtitles: Option<&std::path::Path>) {
+        let _ = self.playbin.set_state(gst::State::Null);
+        self.chapters.borrow_mut().clear();
+        self.playbin.set_property("uri", uri);
         let suburi = subtitles.and_then(|s| glib::filename_to_uri(s, None).ok());
         self.playbin.set_property("suburi", suburi.as_ref().map(|u| u.as_str()));
         self.play();
+        // The speed of the previous title carries over, like on streaming services.
+        if (self.rate.get() - 1.0).abs() > f64::EPSILON {
+            let playbin = self.playbin.clone();
+            let rate = self.rate.get();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+                apply_rate(&playbin, rate);
+            });
+        }
+    }
+
+    pub fn uri(&self) -> Option<String> {
+        self.playbin.property::<Option<String>>("uri")
     }
 
     pub fn play(&self) {
         let _ = self.playbin.set_state(gst::State::Playing);
-        *self.playing.borrow_mut() = true;
+        self.playing.set(true);
     }
 
     pub fn pause(&self) {
         let _ = self.playbin.set_state(gst::State::Paused);
-        *self.playing.borrow_mut() = false;
+        self.playing.set(false);
     }
 
     pub fn stop(&self) {
         let _ = self.playbin.set_state(gst::State::Null);
-        *self.playing.borrow_mut() = false;
+        self.playing.set(false);
     }
 
     pub fn toggle(&self) {
@@ -141,33 +242,84 @@ impl Player {
     }
 
     pub fn is_playing(&self) -> bool {
-        *self.playing.borrow()
+        self.playing.get()
     }
 
     /// Position in seconds, if a file is loaded.
     pub fn position(&self) -> Option<f64> {
-        self.playbin
-            .query_position::<gst::ClockTime>()
-            .map(|p| p.nseconds() as f64 / 1e9)
+        self.playbin.query_position::<gst::ClockTime>().map(seconds)
     }
 
     pub fn duration(&self) -> Option<f64> {
-        self.playbin
-            .query_duration::<gst::ClockTime>()
-            .map(|d| d.nseconds() as f64 / 1e9)
+        self.playbin.query_duration::<gst::ClockTime>().map(seconds)
     }
 
+    /// Jump to `seconds`, keeping the current speed.
     pub fn seek(&self, seconds: f64) {
-        let target = gst::ClockTime::from_nseconds((seconds.max(0.0) * 1e9) as u64);
-        let _ = self
-            .playbin
-            .seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, target);
+        let flags = gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT;
+        let rate = self.rate.get();
+        if (rate - 1.0).abs() < f64::EPSILON {
+            let _ = self.playbin.seek_simple(flags, clock(seconds));
+        } else {
+            let _ = self.playbin.seek(
+                rate,
+                flags,
+                gst::SeekType::Set,
+                clock(seconds),
+                gst::SeekType::None,
+                gst::ClockTime::NONE,
+            );
+        }
     }
 
-    /// Volume 0.0 – 1.0 (cubic, so the slider feels even).
+    /// Playback speed (0.25 – 4.0; 1.0 is normal). Audio keeps its pitch.
+    pub fn set_rate(&self, rate: f64) {
+        let rate = rate.clamp(0.25, 4.0);
+        self.rate.set(rate);
+        apply_rate(&self.playbin, rate);
+    }
+
+    pub fn rate(&self) -> f64 {
+        self.rate.get()
+    }
+
+    /// One frame forward while paused.
+    pub fn step_frame(&self) {
+        if self.is_playing() {
+            self.pause();
+        }
+        let _ = self.playbin.send_event(gst::event::Step::new(
+            gst::format::Buffers::ONE,
+            1.0,
+            true,
+            false,
+        ));
+    }
+
+    /// Chapters of the current file (empty if it has none).
+    pub fn chapters(&self) -> Vec<Chapter> {
+        self.chapters.borrow().clone()
+    }
+
+    /// Menu navigation on DVDs (arrow keys, Enter, the disc menu).
+    pub fn disc_command(&self, command: DiscCommand) {
+        use gst_video::NavigationCommand as C;
+        let command = match command {
+            DiscCommand::Up => C::Up,
+            DiscCommand::Down => C::Down,
+            DiscCommand::Left => C::Left,
+            DiscCommand::Right => C::Right,
+            DiscCommand::Activate => C::Activate,
+            DiscCommand::Menu => C::Menu1,
+        };
+        let event = gst_video::NavigationEvent::new_command(command);
+        let _ = self.playbin.send_event(gst::event::Navigation::new(event.structure()));
+    }
+
+    /// Volume 0.0 – 1.5 (cubic, so the slider feels even; above 1.0 amplifies).
     pub fn set_volume(&self, volume: f64) {
         self.playbin
-            .set_property("volume", volume.clamp(0.0, 1.0).powi(3));
+            .set_property("volume", volume.clamp(0.0, 1.5).powi(3));
     }
 
     pub fn volume(&self) -> f64 {
@@ -190,21 +342,18 @@ impl Player {
         )
     }
 
-    /// Language or title of a track ("audio" or "text"), for menus.
-    pub fn track_name(&self, kind: &str, index: i32) -> String {
+    /// Language or title of a track ("audio" or "text"), for menus; `None`
+    /// when the file names neither (the app shows "Track n").
+    pub fn track_name(&self, kind: &str, index: i32) -> Option<String> {
         let tags = self
             .playbin
             .emit_by_name::<Option<gst::TagList>>(&format!("get-{kind}-tags"), &[&index]);
         tags.and_then(|t| {
             t.get::<gst::tags::LanguageName>()
                 .map(|v| v.get().to_owned())
-                .or_else(|| {
-                    t.get::<gst::tags::LanguageCode>()
-                        .map(|v| v.get().to_owned())
-                })
+                .or_else(|| t.get::<gst::tags::LanguageCode>().map(|v| v.get().to_owned()))
                 .or_else(|| t.get::<gst::tags::Title>().map(|v| v.get().to_owned()))
         })
-        .unwrap_or_else(|| format!("Spur {}", index + 1))
     }
 
     pub fn current_track(&self, kind: &str) -> i32 {
@@ -217,35 +366,63 @@ impl Player {
 
     /// Show or hide subtitles (playbin's "text" flag).
     pub fn set_subtitles(&self, on: bool) {
+        self.set_flag("text", on);
+    }
+
+    /// Shift subtitles against the picture (positive: later), in seconds.
+    pub fn set_subtitle_delay(&self, seconds: f64) {
+        self.playbin
+            .set_property("text-offset", (seconds * 1e9) as i64);
+    }
+
+    /// Shift the sound against the picture (positive: later), in seconds.
+    pub fn set_audio_delay(&self, seconds: f64) {
+        self.playbin
+            .set_property("av-offset", (seconds * 1e9) as i64);
+    }
+
+    /// Subtitle font, e.g. "Sans 24".
+    pub fn set_subtitle_font(&self, font: &str) {
+        self.playbin.set_property("subtitle-font-desc", font);
+    }
+
+    fn set_flag(&self, nick: &str, on: bool) {
         let flags = self.playbin.property_value("flags");
-        let class = glib::FlagsClass::with_type(flags.type_()).expect("playbin flags");
-        let builder = class.builder_with_value(flags).expect("flags value");
-        let flags = if on {
-            builder.set_by_nick("text")
-        } else {
-            builder.unset_by_nick("text")
+        let Some(class) = glib::FlagsClass::with_type(flags.type_()) else { return };
+        let Some(builder) = class.builder_with_value(flags) else { return };
+        let builder = if on { builder.set_by_nick(nick) } else { builder.unset_by_nick(nick) };
+        if let Some(flags) = builder.build() {
+            self.playbin.set_property_from_value("flags", &flags);
         }
-        .build()
-        .expect("flags");
-        self.playbin.set_property_from_value("flags", &flags);
     }
 
     /// Load subtitles from a separate file (.srt, .ass, …) for the playing
     /// file: playbin needs a restart for that, so continue at the same spot.
     pub fn set_external_subtitles(&self, path: &std::path::Path) {
-        let Some(uri) = self.playbin.property::<Option<String>>("uri") else { return };
-        let Ok((file, _)) = glib::filename_from_uri(&uri) else { return };
+        let Some(uri) = self.uri() else { return };
         let position = self.position();
-        self.open(&file, Some(path));
+        self.open_uri(&uri, Some(path));
         if let Some(at) = position {
             let playbin = self.playbin.clone();
             // Seek once the new pipeline has prerolled.
             glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
-                let target = gst::ClockTime::from_nseconds((at * 1e9) as u64);
-                let _ = playbin.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, target);
+                let _ = playbin.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, clock(at));
             });
         }
     }
+}
+
+/// Change the speed at the current position (a flushing seek with a rate).
+fn apply_rate(playbin: &gst::Element, rate: f64) {
+    let Some(position) = playbin.query_position::<gst::ClockTime>() else { return };
+    let _ = playbin.seek(
+        rate,
+        gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
+        gst::SeekType::Set,
+        position,
+        gst::SeekType::None,
+        gst::ClockTime::NONE,
+    );
 }
 
 impl Drop for Player {
