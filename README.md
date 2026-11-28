@@ -8,7 +8,7 @@ it through Git and pin the exact commit in their `Cargo.lock` (`cargo update -p 
 | crate root | – | start a libadwaita app with files from the command line or the file manager (`run`), shortcuts (`action`), file dialogs, toasts, small helpers |
 | `i18n` | – | translations: apps are written in English (`tr!("…")`, `ntr`), language files are gettext PO files (`po/<lang>.po`) compiled into the binary; a PO file in `~/.local/share/aco/locale/<lang>/<domain>.po` or `/usr/share/aco/locale/…` adds or overrides a language without rebuilding; language from `LANGUAGE`/`LC_ALL`/`LC_MESSAGES`/`LANG` |
 | `appearance` | – | system theme or the app's own style: follows `~/.config/aco/theme/gtk-4.0/tokens.conf` (rendered by aco-theme through aco-gtk4) live; per app: profile, light/dark, accent, transparency with opacity and an own CSS file; one settings page "Darstellung" |
-| `player` | `player` | GStreamer playbin wrapper with gtk4paintablesink (music and video) |
+| `player` | `player` | GStreamer playbin wrapper with gtk4paintablesink (music and video): speed 0.25–3× with pitch kept (`RATES`, `set_rate`), chapters from the TOC, DVD menus (`dvd://` + `disc_command`), audio/subtitle tracks, delays and external subtitles |
 | `pdf` | `pdf` | safe wrapper around poppler-glib (PDF reader, LaTeX preview); links `poppler-glib` only with this feature |
 
 ```toml
