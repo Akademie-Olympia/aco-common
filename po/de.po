@@ -1,0 +1,113 @@
+# German translations of aco-common (shared parts of the ACO apps).
+msgid ""
+msgstr ""
+"Project-Id-Version: aco-common\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Appearance"
+msgstr "Darstellung"
+
+msgid "Colours"
+msgstr "Farben"
+
+msgid "The default is the system profile (aco-theme); every app can have its own."
+msgstr "Standard ist das System-Profil (aco-theme); jede App kann ein eigenes haben."
+
+msgid "System profile"
+msgstr "System-Profil"
+
+msgid "Profile"
+msgstr "Profil"
+
+msgid "Mode"
+msgstr "Modus"
+
+msgid "System"
+msgstr "System"
+
+msgid "Light"
+msgstr "Hell"
+
+msgid "Dark"
+msgstr "Dunkel"
+
+msgid "Accent colour"
+msgstr "Akzentfarbe"
+
+#. dynamic: profile or accent name
+msgid "Graphite"
+msgstr "Graphit"
+
+#. dynamic: profile or accent name
+msgid "Cool"
+msgstr "Kühl"
+
+#. dynamic: profile or accent name
+msgid "Warm"
+msgstr "Warm"
+
+#. dynamic: profile or accent name
+msgid "Red"
+msgstr "Rot"
+
+#. dynamic: profile or accent name
+msgid "Orange"
+msgstr "Orange"
+
+#. dynamic: profile or accent name
+msgid "Yellow"
+msgstr "Gelb"
+
+#. dynamic: profile or accent name
+msgid "Green"
+msgstr "Grün"
+
+#. dynamic: profile or accent name
+msgid "Cyan"
+msgstr "Cyan"
+
+#. dynamic: profile or accent name
+msgid "Blue"
+msgstr "Blau"
+
+#. dynamic: profile or accent name
+msgid "Purple"
+msgstr "Lila"
+
+#. dynamic: profile or accent name
+msgid "Pink"
+msgstr "Pink"
+
+msgid "Transparency"
+msgstr "Transparenz"
+
+msgid "See-through windows with blur behind them (Hyprland)."
+msgstr "Durchscheinende Fenster mit Unschärfe dahinter (Hyprland)."
+
+msgid "On"
+msgstr "An"
+
+msgid "Off"
+msgstr "Aus"
+
+msgid "Opacity"
+msgstr "Deckkraft"
+
+msgid "1 = opaque; 0 uses the system value"
+msgstr "1 = undurchsichtig; 0 nutzt den Wert des Systems"
+
+msgid "Own style"
+msgstr "Eigener Stil"
+
+msgid "Own CSS is loaded last and applied as soon as it changes."
+msgstr "Eigenes CSS wird zuletzt geladen und bei jeder Änderung sofort übernommen."
+
+msgid "Edit own CSS"
+msgstr "Eigenes CSS bearbeiten"
+
+msgid "Reset to system"
+msgstr "Auf System zurücksetzen"

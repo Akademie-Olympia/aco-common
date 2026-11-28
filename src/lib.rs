@@ -9,6 +9,7 @@
 //! rendering for the PDF reader and the LaTeX preview.
 
 pub mod appearance;
+pub mod i18n;
 #[cfg(feature = "pdf")]
 pub mod pdf;
 #[cfg(feature = "player")]
