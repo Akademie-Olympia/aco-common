@@ -4,7 +4,7 @@
 //! palette to `~/.config/aco/theme/gtk-4.0/tokens.conf`, and this module turns
 //! it into libadwaita colours and follows every change live (profile,
 //! light/dark, accent, transparency). Each app can override that in its
-//! settings ("Darstellung"): another profile, light or dark, its own accent,
+//! settings ("Appearance"): another profile, light or dark, its own accent,
 //! transparency on or off with its own opacity, and an own CSS file that is
 //! loaded last and reloaded when it changes.
 //!
@@ -22,20 +22,20 @@ use gtk::{gio, glib};
 /// Profiles shipped with aco-theme, as (name, label).
 const PROFILES: [(&str, &str); 4] = [
     ("aco", "ACO"),
-    ("graphit", "Graphit"),
-    ("kuehl", "Kühl"),
+    ("graphit", "Graphite"),
+    ("kuehl", "Cool"),
     ("warm", "Warm"),
 ];
 const ACCENTS: [(&str, &str); 9] = [
-    ("red", "Rot"),
+    ("red", "Red"),
     ("orange", "Orange"),
-    ("yellow", "Gelb"),
-    ("green", "Grün"),
+    ("yellow", "Yellow"),
+    ("green", "Green"),
     ("cyan", "Cyan"),
-    ("blue", "Blau"),
-    ("purple", "Lila"),
+    ("blue", "Blue"),
+    ("purple", "Purple"),
     ("pink", "Pink"),
-    ("graphite", "Graphit"),
+    ("graphite", "Graphite"),
 ];
 
 /// Choices of one app; empty strings mean "like the system".
@@ -373,30 +373,30 @@ impl Appearance {
         }
     }
 
-    /// The "Darstellung" page for an app's settings dialog.
+    /// The "Appearance" page for an app's settings dialog.
     pub fn page(self: &Rc<Self>) -> adw::PreferencesPage {
         let choices = self.choices();
         let page = adw::PreferencesPage::builder()
-            .title("Darstellung")
+            .title(crate::tr!("Appearance"))
             .icon_name("applications-graphics-symbolic")
             .build();
 
         let colours = adw::PreferencesGroup::builder()
-            .title("Farben")
-            .description("Standard ist das System-Profil (aco-theme); jede App kann ein eigenes haben.")
+            .title(crate::tr!("Colours"))
+            .description(crate::tr!("The default is the system profile (aco-theme); every app can have its own."))
             .build();
         let profiles = profiles();
-        let mut labels = vec!["System-Profil".to_owned()];
-        labels.extend(profiles.iter().map(|(_, l)| l.clone()));
-        let profile = combo("Profil", &labels, profiles
+        let mut labels = vec![crate::tr!("System profile")];
+        labels.extend(profiles.iter().map(|(_, l)| crate::i18n::tr(l)));
+        let profile = combo(&crate::tr!("Profile"), &labels, profiles
             .iter()
             .position(|(n, _)| *n == choices.profile)
             .map_or(0, |i| i + 1));
-        let mode = combo("Modus", &["System".into(), "Hell".into(), "Dunkel".into()],
+        let mode = combo(&crate::tr!("Mode"), &[crate::tr!("System"), crate::tr!("Light"), crate::tr!("Dark")],
             match choices.mode.as_str() { "light" => 1, "dark" => 2, _ => 0 });
-        let mut accent_labels = vec!["System".to_owned()];
-        accent_labels.extend(ACCENTS.iter().map(|(_, l)| l.to_string()));
-        let accent = combo("Akzentfarbe", &accent_labels, ACCENTS
+        let mut accent_labels = vec![crate::tr!("System")];
+        accent_labels.extend(ACCENTS.iter().map(|(_, l)| crate::i18n::tr(l)));
+        let accent = combo(&crate::tr!("Accent colour"), &accent_labels, ACCENTS
             .iter()
             .position(|(n, _)| *n == choices.accent)
             .map_or(0, |i| i + 1));
@@ -406,14 +406,14 @@ impl Appearance {
         page.add(&colours);
 
         let glass = adw::PreferencesGroup::builder()
-            .title("Transparenz")
-            .description("Durchscheinende Fenster mit Unschärfe dahinter (Hyprland).")
+            .title(crate::tr!("Transparency"))
+            .description(crate::tr!("See-through windows with blur behind them (Hyprland)."))
             .build();
-        let transparency = combo("Transparenz", &["System".into(), "An".into(), "Aus".into()],
+        let transparency = combo(&crate::tr!("Transparency"), &[crate::tr!("System"), crate::tr!("On"), crate::tr!("Off")],
             match choices.transparency.as_str() { "on" => 1, "off" => 2, _ => 0 });
         let opacity = adw::SpinRow::builder()
-            .title("Deckkraft")
-            .subtitle("1 = undurchsichtig; 0 nutzt den Wert des Systems")
+            .title(crate::tr!("Opacity"))
+            .subtitle(crate::tr!("1 = opaque; 0 uses the system value"))
             .digits(2)
             .adjustment(&gtk::Adjustment::new(choices.opacity, 0.0, 1.0, 0.02, 0.1, 0.0))
             .build();
@@ -423,17 +423,17 @@ impl Appearance {
         page.add(&glass);
 
         let own = adw::PreferencesGroup::builder()
-            .title("Eigener Stil")
-            .description("Eigenes CSS wird zuletzt geladen und bei jeder Änderung sofort übernommen.")
+            .title(crate::tr!("Own style"))
+            .description(crate::tr!("Own CSS is loaded last and applied as soon as it changes."))
             .build();
         let edit = adw::ActionRow::builder()
-            .title("Eigenes CSS bearbeiten")
+            .title(crate::tr!("Edit own CSS"))
             .subtitle(self.custom_css_path().display().to_string())
             .activatable(true)
             .build();
         edit.add_suffix(&gtk::Image::from_icon_name("document-edit-symbolic"));
         let reset = adw::ButtonRow::builder()
-            .title("Auf System zurücksetzen")
+            .title(crate::tr!("Reset to system"))
             .build();
         own.add(&edit);
         own.add(&reset);
