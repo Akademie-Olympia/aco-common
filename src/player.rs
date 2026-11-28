@@ -57,7 +57,9 @@ pub struct Player {
     paintable: Option<gdk::Paintable>,
     _watch: gst::bus::BusWatchGuard,
     playing: Cell<bool>,
-    rate: Cell<f64>,
+    rate: Rc<Cell<f64>>,
+    /// A jump asked for before the file was ready; done once it is.
+    pending: Rc<Cell<Option<f64>>>,
     chapters: Rc<RefCell<Vec<Chapter>>>,
 }
 
@@ -118,8 +120,11 @@ impl Player {
         }
 
         let chapters: Rc<RefCell<Vec<Chapter>>> = Rc::default();
+        let rate = Rc::new(Cell::new(1.0_f64));
+        let pending: Rc<Cell<Option<f64>>> = Rc::default();
         let source = playbin.clone();
         let toc = chapters.clone();
+        let (speed, jump) = (rate.clone(), pending.clone());
         let on_event = Rc::new(on_event);
         let watch = playbin
             .bus()
@@ -162,6 +167,12 @@ impl Player {
                         if change.current() == gst::State::Paused
                             && change.old() == gst::State::Ready
                         {
+                            // Ready now: the pending jump, and the speed carried over
+                            // from the previous title (like on streaming services).
+                            let at = jump.take();
+                            if at.is_some() || (speed.get() - 1.0).abs() > f64::EPSILON {
+                                seek_to(&source, speed.get(), at.map(clock), false);
+                            }
                             if let Some(d) = source.query_duration::<gst::ClockTime>() {
                                 on_event(Event::Duration(seconds(d)));
                             }
@@ -179,7 +190,8 @@ impl Player {
             paintable,
             _watch: watch,
             playing: Cell::new(false),
-            rate: Cell::new(1.0),
+            rate,
+            pending,
             chapters,
         });
         player.set_flag("deinterlace", true);
@@ -198,20 +210,15 @@ impl Player {
 
     /// Load any URI playbin understands (file://, dvd://, http(s)://) and play it.
     pub fn open_uri(&self, uri: &str, subtitles: Option<&std::path::Path>) {
-        let _ = self.playbin.set_state(gst::State::Null);
+        // READY is enough to change the URI and keeps the sinks (GL context, audio
+        // connection) open, so the next title starts faster. `stop` releases them.
+        let _ = self.playbin.set_state(gst::State::Ready);
         self.chapters.borrow_mut().clear();
+        self.pending.set(None);
         self.playbin.set_property("uri", uri);
         let suburi = subtitles.and_then(|s| glib::filename_to_uri(s, None).ok());
         self.playbin.set_property("suburi", suburi.as_ref().map(|u| u.as_str()));
         self.play();
-        // The speed of the previous title carries over, like on streaming services.
-        if (self.rate.get() - 1.0).abs() > f64::EPSILON {
-            let playbin = self.playbin.clone();
-            let rate = self.rate.get();
-            glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
-                apply_rate(&playbin, rate);
-            });
-        }
     }
 
     pub fn uri(&self) -> Option<String> {
@@ -254,21 +261,19 @@ impl Player {
         self.playbin.query_duration::<gst::ClockTime>().map(seconds)
     }
 
-    /// Jump to `seconds`, keeping the current speed.
+    /// The file is loaded far enough to jump around in it.
+    fn ready(&self) -> bool {
+        let (_, current, _) = self.playbin.state(gst::ClockTime::ZERO);
+        current >= gst::State::Paused
+    }
+
+    /// Jump to `seconds`, keeping the current speed. Right after `open` the jump
+    /// waits until the file is ready.
     pub fn seek(&self, seconds: f64) {
-        let flags = gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT;
-        let rate = self.rate.get();
-        if (rate - 1.0).abs() < f64::EPSILON {
-            let _ = self.playbin.seek_simple(flags, clock(seconds));
+        if self.ready() {
+            seek_to(&self.playbin, self.rate.get(), Some(clock(seconds)), false);
         } else {
-            let _ = self.playbin.seek(
-                rate,
-                flags,
-                gst::SeekType::Set,
-                clock(seconds),
-                gst::SeekType::None,
-                gst::ClockTime::NONE,
-            );
+            self.pending.set(Some(seconds));
         }
     }
 
@@ -276,7 +281,9 @@ impl Player {
     pub fn set_rate(&self, rate: f64) {
         let rate = rate.clamp(0.25, 4.0);
         self.rate.set(rate);
-        apply_rate(&self.playbin, rate);
+        if self.ready() {
+            seek_to(&self.playbin, rate, None, true);
+        }
     }
 
     pub fn rate(&self) -> f64 {
@@ -413,13 +420,16 @@ impl Player {
 }
 
 /// Change the speed at the current position (a flushing seek with a rate).
-fn apply_rate(playbin: &gst::Element, rate: f64) {
-    let Some(position) = playbin.query_position::<gst::ClockTime>() else { return };
+/// Seek to `at` (None: where it is now) at `rate`; `accurate` lands on the exact
+/// frame instead of the nearest key frame.
+fn seek_to(playbin: &gst::Element, rate: f64, at: Option<gst::ClockTime>, accurate: bool) {
+    let Some(at) = at.or_else(|| playbin.query_position::<gst::ClockTime>()) else { return };
+    let exact = if accurate { gst::SeekFlags::ACCURATE } else { gst::SeekFlags::KEY_UNIT };
     let _ = playbin.seek(
         rate,
-        gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
+        gst::SeekFlags::FLUSH | exact,
         gst::SeekType::Set,
-        position,
+        at,
         gst::SeekType::None,
         gst::ClockTime::NONE,
     );
