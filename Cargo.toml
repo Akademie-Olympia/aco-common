@@ -10,9 +10,10 @@ publish = false
 adw = { version = "0.9.2", package = "libadwaita", features = ["v1_6"] }
 gtk = { version = "0.11.5", package = "gtk4", features = ["v4_14"] }
 gst = { version = "0.25.4", package = "gstreamer", optional = true }
+gst-video = { version = "0.25.4", package = "gstreamer-video", optional = true }
 
 [features]
 # The player is only needed by the music and video apps.
-player = ["dep:gst"]
+player = ["dep:gst", "dep:gst-video"]
 # PDF rendering through poppler-glib (PDF reader, LaTeX preview).
 pdf = []
