@@ -119,14 +119,17 @@ pub fn ntr(singular: &str, plural: &str, n: u64) -> String {
 }
 
 /// Replace the `{}` placeholders of a (translated) text in order.
-pub fn fill(template: &str, values: &[String]) -> String {
+pub fn fill(template: &str, values: &[&dyn std::fmt::Display]) -> String {
+    use std::fmt::Write;
     let mut out = String::with_capacity(template.len());
     let mut values = values.iter();
     let mut rest = template;
     while let Some(at) = rest.find("{}") {
         out.push_str(&rest[..at]);
         match values.next() {
-            Some(value) => out.push_str(value),
+            Some(value) => {
+                let _ = write!(out, "{value}");
+            }
             None => out.push_str("{}"),
         }
         rest = &rest[at + 2..];
@@ -142,7 +145,7 @@ macro_rules! tr {
         $crate::i18n::tr($text)
     };
     ($text:literal, $($value:expr),+ $(,)?) => {
-        $crate::i18n::fill(&$crate::i18n::tr($text), &[$($value.to_string()),+])
+        $crate::i18n::fill(&$crate::i18n::tr($text), &[$(&$value as &dyn ::std::fmt::Display),+])
     };
 }
 
@@ -256,7 +259,7 @@ mod tests {
 
     #[test]
     fn fills_placeholders_in_order() {
-        assert_eq!(fill("{} von {}", &["1".into(), "3".into()]), "1 von 3");
-        assert_eq!(fill("{} and {}", &["x".into()]), "x and {}");
+        assert_eq!(fill("{} von {}", &[&1, &"3"]), "1 von 3");
+        assert_eq!(fill("{} and {}", &[&"x"]), "x and {}");
     }
 }
